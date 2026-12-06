@@ -2,13 +2,8 @@
 
 import { createClient } from "@/lib/supabase/server";
 import { prisma } from "@/lib/prisma";
-import {
-  outreachEnabled,
-  outreachSendEnabled,
-  OUTREACH_DAILY_SEND_LIMIT,
-} from "@/lib/features";
-import { sendOutreachEmail } from "@/lib/email";
-import { outreachSenderFrom, outreachReplyAddress } from "@/lib/outreach";
+import { outreachEnabled, outreachSendEnabled } from "@/lib/features";
+import { deliverOutreachEmail, type DeliverResult } from "@/lib/outreach-server";
 import { revalidatePath } from "next/cache";
 
 // Errors thrown from a Server Action are redacted to a generic "React error
@@ -103,16 +98,11 @@ Thanks,
 ${venueName}`;
 }
 
-export type SentMessage = { id: string; body: string; sentAt: string };
-export type SendResult =
-  | { ok: true; remaining: number; movedToContacted: boolean; message: SentMessage }
-  | { ok: false; error: string };
+export type SendResult = DeliverResult;
 
-// Send an outreach email on the host's behalf: From their @adgyn.com sender,
-// Reply-To their real inbox. `customBody` lets the host send a free-text
-// follow-up/reply; otherwise the suggested pitch is used. Capped at
-// OUTREACH_DAILY_SEND_LIMIT per venue per UTC day. A row is written only on a
-// successful send, so failures don't burn the daily quota.
+// Send an outreach email on the host's behalf. `customBody` lets the host send a
+// free-text follow-up/reply; otherwise the suggested pitch is used. The shared
+// sender adds the address + unsubscribe footer and enforces the daily cap.
 export async function sendProspectEmail(
   prospectId: string,
   customBody?: string
@@ -122,111 +112,21 @@ export async function sendProspectEmail(
   if (!outreachSendEnabled(auth.venueId)) {
     return { ok: false, error: "Email sending isn't enabled for your venue." };
   }
-
-  const venue = await prisma.venue.findUnique({
-    where: { id: auth.venueId },
-    select: {
-      name: true,
-      slug: true,
-      outreachFromName: true,
-      outreachFromEmail: true,
-      outreachReplyTo: true,
-    },
-  });
-  if (!venue) return { ok: false, error: "Venue not found." };
-
-  const prospect = await prisma.prospect.findFirst({
-    where: { id: prospectId, venueId: auth.venueId },
-    select: {
-      id: true,
-      businessName: true,
-      contactName: true,
-      email: true,
-      status: true,
-      outreachMessage: true,
-    },
-  });
-  if (!prospect) return { ok: false, error: "Prospect not found." };
-  if (!prospect.email) {
-    return { ok: false, error: "This prospect has no email address." };
+  let body = customBody?.trim() ?? "";
+  if (!body) {
+    const [venue, prospect] = await Promise.all([
+      prisma.venue.findUnique({ where: { id: auth.venueId }, select: { name: true } }),
+      prisma.prospect.findFirst({
+        where: { id: prospectId, venueId: auth.venueId },
+        select: { businessName: true, contactName: true, outreachMessage: true },
+      }),
+    ]);
+    if (!venue || !prospect) return { ok: false, error: "Prospect not found." };
+    body = prospect.outreachMessage?.trim() || defaultMessage(venue.name, prospect);
   }
-
-  // Per-host daily cap, counted since UTC midnight.
-  const since = new Date();
-  since.setUTCHours(0, 0, 0, 0);
-  const sentToday = await prisma.outreachEmail.count({
-    where: { venueId: auth.venueId, sentAt: { gte: since } },
-  });
-  if (sentToday >= OUTREACH_DAILY_SEND_LIMIT) {
-    return {
-      ok: false,
-      error: `Daily limit reached — you can send ${OUTREACH_DAILY_SEND_LIMIT} emails per day. Try again tomorrow.`,
-    };
-  }
-
-  const from = outreachSenderFrom(venue);
-  // Route replies to the venue's inbound.adgyn.com address so they're captured
-  // by the inbound webhook and shown in-app. An explicit outreach_reply_to
-  // overrides (e.g. to also/instead reach a host's personal inbox).
-  const replyTo = venue.outreachReplyTo?.trim() || outreachReplyAddress(venue);
-
-  // Thread follow-ups under the same subject (prefix "Re:" after the first send).
-  const priorSends = await prisma.outreachEmail.count({ where: { prospectId: prospect.id } });
-  const baseSubject = `Would ${prospect.businessName} like to be on our coffee sleeves?`;
-  const subject = priorSends > 0 ? `Re: ${baseSubject}` : baseSubject;
-  const body =
-    customBody?.trim() ||
-    prospect.outreachMessage?.trim() ||
-    defaultMessage(venue.name, prospect);
-  if (!body) return { ok: false, error: "Message can't be empty." };
-
-  const res = await sendOutreachEmail({
-    to: prospect.email,
-    from,
-    replyTo,
-    subject,
-    text: body,
-  });
-  if (!res.sent) {
-    return {
-      ok: false,
-      error: res.error
-        ? `Couldn't send: ${res.error}`
-        : "Couldn't send the email. Please try again.",
-    };
-  }
-
-  // Log the send (powers the daily cap + audit) and nudge a brand-new prospect
-  // to "contacted" so the pipeline reflects reality.
-  const created = await prisma.outreachEmail.create({
-    data: {
-      venueId: auth.venueId,
-      prospectId: prospect.id,
-      toEmail: prospect.email,
-      fromEmail: from,
-      replyTo,
-      subject,
-      body,
-    },
-    select: { id: true, body: true, sentAt: true },
-  });
-
-  let movedToContacted = false;
-  if (prospect.status === "new") {
-    await prisma.prospect.updateMany({
-      where: { id: prospect.id, venueId: auth.venueId },
-      data: { status: "contacted", statusUpdatedAt: new Date() },
-    });
-    movedToContacted = true;
-  }
-
-  revalidatePath("/dashboard/venue/outreach");
-  return {
-    ok: true,
-    remaining: OUTREACH_DAILY_SEND_LIMIT - sentToday - 1,
-    movedToContacted,
-    message: { id: created.id, body: created.body, sentAt: created.sentAt.toISOString() },
-  };
+  const res = await deliverOutreachEmail(auth.venueId, prospectId, body, null);
+  if (res.ok) revalidatePath("/dashboard/venue/outreach");
+  return res;
 }
 
 // Stamp "the host opened their outreach list" so we can tell looked-but-did-

@@ -175,8 +175,14 @@ model Prospect {
   status          ProspectStatus @default(new)
   statusUpdatedAt DateTime       @default(now()) @map("status_updated_at")
   createdAt       DateTime       @default(now()) @map("created_at")
+  // Set once the business is invited to (or signs up for) a Community Board.
+  sponsorId        String?   @unique @map("sponsor_id")
+  // Opt-out link in every outreach email; once set, no more emails go out.
+  unsubscribeToken String    @unique @default(dbgenerated("(gen_random_uuid())::text")) @map("unsubscribe_token")
+  unsubscribedAt   DateTime? @map("unsubscribed_at")
 
   venue   Venue           @relation(fields: [venueId], references: [id], onDelete: Cascade)
+  sponsor SmartSponsor?   @relation(fields: [sponsorId], references: [id], onDelete: SetNull)
   emails  OutreachEmail[]
   replies OutreachReply[]
 
@@ -454,6 +460,7 @@ model SmartSponsor {
   updatedAt    DateTime        @updatedAt @map("updated_at")
   venue        Venue           @relation(fields: [venueId], references: [id], onDelete: Cascade)
   experience   SmartExperience @relation(fields: [experienceId], references: [id], onDelete: Cascade)
+  prospect     Prospect?
 
   @@index([experienceId])
   @@map("smart_sponsors")

@@ -7,6 +7,8 @@ import { createClient } from "@/lib/supabase/server";
 import { sendTextEmail } from "@/lib/email";
 import { cents, isExpired, normalizeUrl, parseExperience, PLACEMENTS, SLEEVE_DESIGNS, SLEEVE_SIZES, sleeveQuote, validEmail, validUrl, validateExperience, type Placement } from "@/lib/smart-sleeves";
 import { shipToText, workspaceOwner } from "@/lib/smart-sleeves-server";
+import { outreachEnabled, outreachSendEnabled } from "@/lib/features";
+import { deliverOutreachEmail, type SentMessage } from "@/lib/outreach-server";
 
 type Result<T = object> = ({ ok: true } & T) | { ok: false; error: string };
 
@@ -171,23 +173,32 @@ async function ownerEmail(): Promise<string | undefined> {
   return user?.email ?? undefined;
 }
 
-export async function addSponsor(campaignId: string, input: { businessName: string; email: string; price: number }): Promise<Result<{ emailed: boolean; link: string }>> {
+type InviteInput = { businessName: string; email: string; price: number };
+
+// Creates a business's personal invite on a Community Board and emails it.
+async function inviteBusiness(venueId: string, campaignId: string, input: InviteInput): Promise<Result<{ sponsorId: string; emailed: boolean; link: string }>> {
+  const campaign = await prisma.smartExperience.findFirst({ where: { id: campaignId, venueId, archivedAt: null }, include: { venue: { select: { name: true } } } });
+  if (!campaign || parseExperience(campaign.config, campaign.id)?.kind !== "board") return { ok: false, error: "Campaign not found." };
+  const businessName = String(input.businessName ?? "").trim();
+  const email = String(input.email ?? "").trim().toLowerCase();
+  const price = Number(input.price);
+  if (!businessName || businessName.length > 100) return { ok: false, error: "Business name is required." };
+  if (!validEmail(email)) return { ok: false, error: "Enter a valid email." };
+  if (!Number.isFinite(price) || price < 0 || price > 100000) return { ok: false, error: "Enter a valid amount." };
+  const existing = await prisma.smartSponsor.findFirst({ where: { experienceId: campaignId, email }, select: { businessName: true } });
+  if (existing) return { ok: false, error: `${existing.businessName} already uses that email on this campaign. Use the actions on their row instead.` };
+  const sponsor = await prisma.smartSponsor.create({ data: { venueId, experienceId: campaignId, businessName, email, priceCents: Math.round(price * 100), status: "invited" } });
+  const sent = await emailSponsorInvite(sponsor, campaign.venue.name, await ownerEmail());
+  if (!sent.sent) console.error("Sponsor invite email not sent", sent.error);
+  return { ok: true, sponsorId: sponsor.id, emailed: sent.sent, link: `${APP_URL}/join/${sponsor.token}` };
+}
+
+export async function addSponsor(campaignId: string, input: InviteInput): Promise<Result<{ emailed: boolean; link: string }>> {
   return run<{ emailed: boolean; link: string }>("add this business", async venueId => {
-    const campaign = await prisma.smartExperience.findFirst({ where: { id: campaignId, venueId }, include: { venue: { select: { name: true } } } });
-    if (!campaign) return { ok: false, error: "Campaign not found." };
-    const businessName = String(input.businessName ?? "").trim();
-    const email = String(input.email ?? "").trim().toLowerCase();
-    const price = Number(input.price);
-    if (!businessName || businessName.length > 100) return { ok: false, error: "Business name is required." };
-    if (!validEmail(email)) return { ok: false, error: "Enter a valid email." };
-    if (!Number.isFinite(price) || price < 0 || price > 100000) return { ok: false, error: "Enter a valid amount." };
-    const existing = await prisma.smartSponsor.findFirst({ where: { experienceId: campaignId, email }, select: { businessName: true } });
-    if (existing) return { ok: false, error: `${existing.businessName} already uses that email on this campaign. Use the actions on their row instead.` };
-    const sponsor = await prisma.smartSponsor.create({ data: { venueId, experienceId: campaignId, businessName, email, priceCents: Math.round(price * 100), status: "invited" } });
-    const sent = await emailSponsorInvite(sponsor, campaign.venue.name, await ownerEmail());
-    if (!sent.sent) console.error("Sponsor invite email not sent", sent.error);
+    const result = await inviteBusiness(venueId, campaignId, input);
+    if (!result.ok) return result;
     refresh();
-    return { ok: true, emailed: sent.sent, link: `${APP_URL}/join/${sponsor.token}` };
+    return { ok: true, emailed: result.emailed, link: result.link };
   });
 }
 
@@ -215,6 +226,8 @@ export async function updateSponsor(id: string, patch: { status?: "approved" | "
       data.priceCents = Math.round(patch.price * 100);
     }
     await prisma.smartSponsor.update({ where: { id }, data });
+    // A business from Find sponsors that goes live is a won prospect.
+    if (data.status === "approved") await prisma.prospect.updateMany({ where: { sponsorId: id, venueId }, data: { status: "won", statusUpdatedAt: new Date() } });
     refresh(sponsor.experienceId);
     return { ok: true };
   });
@@ -318,4 +331,70 @@ export async function saveBranding(input: { logoUrl: string | null; iconUrl: str
     refresh();
     return { ok: true };
   });
+}
+
+// ── Find sponsors (outreach) ──
+
+const PROSPECT_STATUSES = ["new", "contacted", "interested", "won", "lost"] as const;
+type ProspectStatus = (typeof PROSPECT_STATUSES)[number];
+
+async function outreachRun<T extends object>(label: string, work: (venueId: string) => Promise<Result<T>>): Promise<Result<T>> {
+  return run<T>(label, async venueId => outreachEnabled(venueId) ? work(venueId) : { ok: false, error: "Find sponsors isn’t turned on for your café yet." });
+}
+
+function refreshSponsors() { revalidatePath(`${BASE}/sponsors`); }
+
+export async function setProspectStatus(id: string, status: string): Promise<Result> {
+  return outreachRun("update this business", async venueId => {
+    if (!PROSPECT_STATUSES.includes(status as ProspectStatus)) return { ok: false, error: "Unknown status." };
+    const result = await prisma.prospect.updateMany({ where: { id, venueId }, data: { status: status as ProspectStatus, statusUpdatedAt: new Date() } });
+    if (!result.count) return { ok: false, error: "Business not found." };
+    refreshSponsors();
+    return { ok: true };
+  });
+}
+
+export async function saveProspectNotes(id: string, notes: string): Promise<Result> {
+  return outreachRun("save your notes", async venueId => {
+    const trimmed = String(notes ?? "").trim();
+    if (trimmed.length > 2000) return { ok: false, error: "Please shorten your notes." };
+    const result = await prisma.prospect.updateMany({ where: { id, venueId }, data: { notes: trimmed || null } });
+    if (!result.count) return { ok: false, error: "Business not found." };
+    refreshSponsors();
+    return { ok: true };
+  });
+}
+
+export async function emailProspect(id: string, message: string, boardId: string | null): Promise<Result<{ remaining: number; movedToContacted: boolean; message: SentMessage }>> {
+  return outreachRun("send this email", async venueId => {
+    if (!outreachSendEnabled(venueId)) return { ok: false, error: "Sending from Adgyn isn’t turned on for your café yet. Copy the message and send it from your own email." };
+    const result = await deliverOutreachEmail(venueId, id, String(message ?? ""), boardId || null);
+    if (result.ok) refreshSponsors();
+    return result;
+  });
+}
+
+/** Invites a prospect onto a Community Board as a sponsor and links the two. */
+export async function inviteProspect(id: string, campaignId: string, price: number): Promise<Result<{ emailed: boolean; link: string }>> {
+  return outreachRun<{ emailed: boolean; link: string }>("invite this business", async venueId => {
+    const prospect = await prisma.prospect.findFirst({ where: { id, venueId } });
+    if (!prospect) return { ok: false, error: "Business not found." };
+    if (prospect.sponsorId) return { ok: false, error: `${prospect.businessName} is already on a Community Board.` };
+    if (prospect.unsubscribedAt) return { ok: false, error: `${prospect.businessName} unsubscribed, so you can’t email them from here.` };
+    if (!prospect.email) return { ok: false, error: "Add an email for this business first." };
+    const result = await inviteBusiness(venueId, campaignId, { businessName: prospect.businessName, email: prospect.email, price });
+    if (!result.ok) return result;
+    const advance = prospect.status === "new" || prospect.status === "contacted";
+    await prisma.prospect.update({ where: { id }, data: { sponsorId: result.sponsorId, ...(advance ? { status: "interested" as const, statusUpdatedAt: new Date() } : {}) } });
+    refresh(campaignId);
+    return { ok: true, emailed: result.emailed, link: result.link };
+  });
+}
+
+/** "Did they even open it" signal for the pilot. Best-effort. */
+export async function markSponsorsOpened(): Promise<void> {
+  try {
+    const venueId = await workspaceOwner();
+    if (outreachEnabled(venueId)) await prisma.venue.update({ where: { id: venueId }, data: { lastOutreachOpenAt: new Date() } });
+  } catch { /* not an owner, or the write failed: nothing to show */ }
 }

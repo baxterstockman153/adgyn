@@ -9,7 +9,7 @@ import { submitSponsorProfile } from "./actions";
 
 type Value = { businessName: string; email: string; offer: string; url: string; logoUrl: string | null; price: number };
 
-export function JoinForm({ token, cafeName, cafeLogo, headline, message, invited, initial, submitted }: { token: string; cafeName: string; cafeLogo: string | null; headline: string; message: string; invited: boolean; initial: Value; submitted: boolean }) {
+export function JoinForm({ token, cafeName, cafeLogo, headline, message, invited, prospectRef, initial, submitted }: { token: string; cafeName: string; cafeLogo: string | null; headline: string; message: string; invited: boolean; prospectRef: string | null; initial: Value; submitted: boolean }) {
   const [value, setValue] = useState(initial);
   const [done, setDone] = useState(false);
   const [error, setError] = useState("");
@@ -32,7 +32,7 @@ export function JoinForm({ token, cafeName, cafeLogo, headline, message, invited
     event.preventDefault();
     setError("");
     startTransition(async () => {
-      const result = await submitSponsorProfile(token, value);
+      const result = await submitSponsorProfile(token, value, prospectRef);
       if (result.ok) setDone(true); else setError(result.error);
     });
   }

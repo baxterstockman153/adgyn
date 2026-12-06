@@ -2,7 +2,7 @@ export const dynamic = "force-dynamic";
 
 import { createClient } from "@/lib/supabase/server";
 import { prisma } from "@/lib/prisma";
-import { outreachEnabled, outreachSendEnabled } from "@/lib/features";
+import { outreachEnabled, outreachSendEnabled, smartSleeveEnabled } from "@/lib/features";
 import { outreachSenderAddress } from "@/lib/outreach";
 import { redirect } from "next/navigation";
 import { OutreachBoard } from "./outreach-board";
@@ -24,6 +24,8 @@ export default async function OutreachPage() {
   // Feature-flagged per venue — anyone not whitelisted lands back on their
   // normal dashboard rather than seeing a half-built page.
   if (!outreachEnabled(venueId)) redirect("/dashboard/venue");
+  // Smart Sleeves cafés work their list inside the workspace.
+  if (smartSleeveEnabled(venueId)) redirect("/dashboard/venue/smart-sleeve/sponsors");
 
   const venue = await prisma.venue.findUnique({
     where: { id: venueId },
