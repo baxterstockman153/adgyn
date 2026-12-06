@@ -112,12 +112,14 @@ export async function sendOutreachEmail({
   replyTo,
   subject,
   text,
+  headers,
 }: {
   to: string;
   from: string;
   replyTo?: string;
   subject: string;
   text: string;
+  headers?: Record<string, string>;
 }): Promise<SendResult> {
   if (!resend) {
     return { sent: false, error: "RESEND_API_KEY not configured" };
@@ -129,6 +131,7 @@ export async function sendOutreachEmail({
       subject,
       text,
       ...(replyTo ? { replyTo } : {}),
+      ...(headers ? { headers } : {}),
     });
     if (error) return { sent: false, error: error.message };
     return { sent: true };

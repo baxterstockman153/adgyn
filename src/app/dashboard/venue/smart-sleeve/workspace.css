@@ -470,3 +470,41 @@
 .ss-ship-to-form h4 { margin: 0 0 8px; font-size: 13px; }
 .ss-ship-to-form .ss-button { justify-self: start; margin-top: 6px; }
 @media (max-width: 640px) { .ss-ship-to-form .ss-fields-three { grid-template-columns: 1fr; gap: 0; } }
+
+/* Find sponsors (outreach) */
+.ss-board-pick { max-width: 420px; }
+.ss-prospect-tools { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
+.ss-prospect-tools .ss-filter-tabs button span { margin-left: 4px; color: var(--ss-muted); font-variant-numeric: tabular-nums; }
+.ss-prospect-search { width: 240px; max-width: 100%; padding: 9px 12px; border: 1px solid var(--ss-line); border-radius: 8px; background: #fffdf9; font: inherit; font-size: 13px; }
+.ss-prospect { border-bottom: 1px solid var(--ss-line); }
+.ss-prospect:last-child { border-bottom: 0; }
+.ss-prospect-row { width: 100%; border: 0; border-bottom: 0; background: none; text-align: left; font: inherit; color: inherit; cursor: pointer; }
+.ss-prospect-row:hover { background: #fbf8f2; }
+.ss-prospect-row .ss-row-text strong { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.ss-prospect-chevron { margin-left: auto; color: var(--ss-muted); transition: transform .15s; }
+.ss-prospect-chevron.open { transform: rotate(90deg); }
+.ss-prospect-detail { display: grid; gap: 18px; padding: 4px 24px 24px 81px; }
+.ss-prospect-facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px 24px; margin: 0; font-size: 13px; }
+.ss-prospect-facts dt { font-size: 11px; color: var(--ss-muted); text-transform: uppercase; letter-spacing: .05em; }
+.ss-prospect-facts dd { margin: 2px 0 0; overflow-wrap: anywhere; }
+.ss-prospect-actions { display: flex; align-items: flex-end; gap: 12px; flex-wrap: wrap; }
+.ss-prospect-actions .ss-field { margin: 0; min-width: 200px; }
+.ss-thread { display: grid; gap: 8px; }
+.ss-thread h4, .ss-prospect-notes h4 { margin: 0; font-size: 13px; }
+.ss-bubble { max-width: 85%; padding: 9px 12px; border-radius: 12px; font-size: 13px; }
+.ss-bubble small { display: block; font-size: 10.5px; color: var(--ss-muted); margin-bottom: 3px; overflow-wrap: anywhere; }
+.ss-bubble p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.ss-bubble-out { justify-self: end; background: #f1ece3; border-bottom-right-radius: 3px; }
+.ss-bubble-in { justify-self: start; background: #eaf1e8; border: 1px solid #d5e4d2; border-bottom-left-radius: 3px; }
+.ss-composer { display: grid; gap: 8px; margin-top: 6px; }
+.ss-composer textarea { width: 100%; padding: 10px 12px; border: 1px solid var(--ss-line); border-radius: 8px; background: #fffdf9; font: inherit; font-size: 13px; line-height: 1.5; resize: vertical; }
+.ss-prospect-notes { display: grid; gap: 8px; justify-items: start; }
+.ss-prospect-notes .ss-field { width: 100%; margin: 0; }
+.ss-unsubscribe { width: 100%; max-width: 440px; display: grid; gap: 12px; text-align: center; }
+.ss-unsubscribe h1 { margin: 0; font-size: 22px; }
+.ss-unsubscribe p { margin: 0; color: var(--ss-muted); }
+@media (max-width: 700px) {
+  .ss-prospect-detail { padding: 4px 16px 20px; }
+  .ss-prospect-search { width: 100%; }
+  .ss-bubble { max-width: 100%; }
+}
